@@ -22,7 +22,7 @@ targets:
       base:
         INFOPLIST_FILE: PixelBridge/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.pixelbridge.ios
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.2.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
@@ -30,7 +30,7 @@ targets:
       path: PixelBridge/Info.plist
       properties:
         CFBundleDisplayName: PixelBridge
-        CFBundleShortVersionString: "0.1.0"
+        CFBundleShortVersionString: "0.2.0"
         CFBundleVersion: "1"
         NSBluetoothAlwaysUsageDescription: "PixelBridge connects your iPhone to your Google Pixel Watch 2 over Bluetooth Low Energy to keep calls and messages synced reliably."
         NSBluetoothPeripheralUsageDescription: "PixelBridge advertises a lightweight BLE control service so your Pixel Watch 2 can discover your iPhone and stay connected without drops."

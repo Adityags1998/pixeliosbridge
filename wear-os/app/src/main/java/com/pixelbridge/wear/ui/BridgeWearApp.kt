@@ -24,7 +24,14 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.pixelbridge.wear.service.FitnessMonitor
+import com.pixelbridge.wear.service.BridgeForegroundService
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,9 +42,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Card
@@ -59,6 +66,8 @@ import com.pixelbridge.wear.ble.LinkHealth
 import com.pixelbridge.wear.ble.LinkPhase
 import com.pixelbridge.wear.data.ActiveCall
 import com.pixelbridge.wear.data.BridgeMessage
+import com.pixelbridge.wear.data.BridgeLogEntry
+import androidx.compose.runtime.remember
 import com.pixelbridge.wear.data.BridgePreferences
 import com.pixelbridge.wear.data.BridgeStore
 import com.pixelbridge.wear.data.DiscoveredPhone
@@ -86,12 +95,8 @@ fun BridgeWearApp(
     onRequestBatteryExemption: () -> Unit,
     onUpdatePrefs: ((BridgePreferences) -> BridgePreferences) -> Unit
 ) {
-    val health by BridgeStore.linkHealth.collectAsState()
-    val activeCall by BridgeStore.activeCall.collectAsState()
-    val messages by BridgeStore.messages.collectAsState()
-    val phones by BridgeStore.discoveredPhones.collectAsState()
-    val logs by BridgeStore.logs.collectAsState()
-    val prefs by BridgeStore.preferences.collectAsState()
+
+    val activeCall by BridgeStore.activeCall.collectAsStateWithLifecycle()
 
     BridgeTheme {
         if (activeCall != null) {
@@ -109,6 +114,8 @@ fun BridgeWearApp(
             startDestination = Routes.HOME
         ) {
             composable(Routes.HOME) {
+                val messages by BridgeStore.messages.collectAsStateWithLifecycle()
+                val health by BridgeStore.linkHealth.collectAsStateWithLifecycle()
                 HomeScreen(
                     health = health,
                     messageCount = messages.size,
@@ -122,6 +129,8 @@ fun BridgeWearApp(
                 )
             }
             composable(Routes.PAIR) {
+                val phones by BridgeStore.discoveredPhones.collectAsStateWithLifecycle()
+                val health by BridgeStore.linkHealth.collectAsStateWithLifecycle()
                 PairScreen(
                     health = health,
                     phones = phones,
@@ -134,12 +143,15 @@ fun BridgeWearApp(
                 )
             }
             composable(Routes.MESSAGES) {
+                val messages by BridgeStore.messages.collectAsStateWithLifecycle()
                 MessagesScreen(
                     messages = messages,
                     onClear = { BridgeStore.clearMessages() }
                 )
             }
             composable(Routes.SETTINGS) {
+                val prefs by BridgeStore.preferences.collectAsStateWithLifecycle()
+                val health by BridgeStore.linkHealth.collectAsStateWithLifecycle()
                 SettingsScreen(
                     prefs = prefs,
                     isPaired = health.pairedDeviceAddress != null,
@@ -153,9 +165,8 @@ fun BridgeWearApp(
                 )
             }
             composable(Routes.LOGS) {
-                LogsScreen(logs = logs.map {
-                    "${formatTime(it.timestampMs)} ${it.message}"
-                })
+                val logs by BridgeStore.logs.collectAsStateWithLifecycle()
+                LogsScreen(logs = logs)
             }
         }
     }
@@ -235,7 +246,7 @@ private fun HomeScreen(
     onReconnect: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val listState = rememberScalingLazyListState()
+    val listState = rememberLazyListState()
     val statusColor = when (health.phase) {
         LinkPhase.CONNECTED -> BridgeColors.Connected
         LinkPhase.RECONNECTING, LinkPhase.PAIRING, LinkPhase.SUBSCRIBING, LinkPhase.CONNECTING ->
@@ -246,11 +257,13 @@ private fun HomeScreen(
 
     Scaffold(
         timeText = { TimeText() },
-        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
+        positionIndicator = { PositionIndicator(lazyListState = listState) }
     ) {
-        ScalingLazyColumn(
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -280,6 +293,7 @@ private fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    CallAudioStatus()
                     val meta = buildList {
                         health.phoneBatteryPercent?.let { add("iPhone $it%") }
                         health.lastRttMs?.let { add("${it}ms") }
@@ -375,16 +389,18 @@ private fun PairScreen(
     onStopScan: () -> Unit,
     onSelectPhone: (DiscoveredPhone) -> Unit
 ) {
-    val listState = rememberScalingLazyListState()
+    val listState = rememberLazyListState()
     val scanning = health.phase == LinkPhase.SCANNING
 
     Scaffold(
         timeText = { TimeText() },
-        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
+        positionIndicator = { PositionIndicator(lazyListState = listState) }
     ) {
-        ScalingLazyColumn(
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -451,14 +467,16 @@ private fun MessagesScreen(
     messages: List<BridgeMessage>,
     onClear: () -> Unit
 ) {
-    val listState = rememberScalingLazyListState()
+    val listState = rememberLazyListState()
     Scaffold(
         timeText = { TimeText() },
-        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
+        positionIndicator = { PositionIndicator(lazyListState = listState) }
     ) {
-        ScalingLazyColumn(
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -538,14 +556,16 @@ private fun SettingsScreen(
     onOpenLogs: () -> Unit,
     onUnpair: () -> Unit
 ) {
-    val listState = rememberScalingLazyListState()
+    val listState = rememberLazyListState()
     Scaffold(
         timeText = { TimeText() },
-        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
+        positionIndicator = { PositionIndicator(lazyListState = listState) }
     ) {
-        ScalingLazyColumn(
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -555,6 +575,7 @@ private fun SettingsScreen(
                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
                 )
             }
+            item { FitnessToggle(prefs, isPaired, onUpdatePrefs) }
             item {
                 ToggleChip(
                     checked = prefs.callsEnabled,
@@ -631,15 +652,17 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun LogsScreen(logs: List<String>) {
-    val listState = rememberScalingLazyListState()
+private fun LogsScreen(logs: List<BridgeLogEntry>) {
+    val listState = rememberLazyListState()
     Scaffold(
         timeText = { TimeText() },
-        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
+        positionIndicator = { PositionIndicator(lazyListState = listState) }
     ) {
-        ScalingLazyColumn(
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.Start
         ) {
             item {
@@ -651,7 +674,7 @@ private fun LogsScreen(logs: List<String>) {
             }
             items(logs) { line ->
                 Text(
-                    text = line,
+                    text = remember(line) { "${formatTime(line.timestampMs)} ${line.message}" },
                     color = BridgeColors.TextMuted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(vertical = 2.dp)
@@ -663,4 +686,48 @@ private fun LogsScreen(logs: List<String>) {
 
 private fun formatTime(timestampMs: Long): String {
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+}
+
+@Composable
+private fun CallAudioStatus() {
+    val context = LocalContext.current
+    val state by produceState("Checking call profile", context) {
+        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+        while (true) {
+            // AOSP HFP client profile 16. Aggregate profile, not a per-call audio route.
+            value = when (runCatching { adapter?.getProfileConnectionState(16) }.getOrNull()) {
+                2 -> "Hands-free connected"
+                1 -> "Hands-free connecting"
+                0 -> "Hands-free offline"
+                else -> "Hands-free unknown"
+            }
+            kotlinx.coroutines.delay(5000)
+        }
+    }
+    Text(state, fontSize = 11.sp, color = BridgeColors.TextMuted)
+}
+
+@Composable
+private fun FitnessToggle(prefs: BridgePreferences, paired: Boolean,
+    update: ((BridgePreferences) -> BridgePreferences) -> Unit) {
+    val context = LocalContext.current
+    val status by FitnessMonitor.status.collectAsStateWithLifecycle()
+    fun change(enabled: Boolean) {
+        update { it.copy(fitnessEnabled = enabled) }
+        androidx.core.content.ContextCompat.startForegroundService(context,
+            BridgeForegroundService.startIntent(context, BridgeForegroundService.ACTION_START))
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it && paired) change(true)
+        else android.widget.Toast.makeText(context, "Fitness sharing remains off", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    ToggleChip(
+        checked = prefs.fitnessEnabled,
+        enabled = paired || prefs.fitnessEnabled,
+        onCheckedChange = { if (it) permission.launch(android.Manifest.permission.ACTIVITY_RECOGNITION) else change(false) },
+        label = { Text("Share fitness") },
+        secondaryLabel = { Text(if (prefs.fitnessEnabled) status else "Steps + km to iPhone", fontSize = 10.sp) },
+        toggleControl = { Icon(ToggleChipDefaults.switchIcon(prefs.fitnessEnabled), contentDescription = null) },
+        modifier = Modifier.fillMaxWidth()
+    )
 }

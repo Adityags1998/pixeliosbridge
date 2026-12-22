@@ -1,5 +1,7 @@
 # PixelBridge — iPhone ↔ Google Pixel Watch 2
 
+**Wear OS 0.2.1** fixes a startup crash when fitness sharing is enabled. Build the optimized watch variant with `gradle testFastUnitTest assembleFast` in `wear-os`. Keep the same signing key to update an existing install. See the [test guide](TESTING-0.2.md) for Outlook, hands-free status and optional daily steps and distance in the iPhone dashboard. Fitness requires the updated iOS app. The dashboard is in-memory only.
+
 A dual-app Bluetooth Low Energy (BLE) + Apple Notification Center Service (ANCS) bridge connecting an **iPhone (iOS 15+)** to a **Google Pixel Watch 2 (Wear OS 4+)**.
 
 > **v1 Scope:** Reliable, drop-resistant connection + **incoming/missed calls** (with Caller ID and Answer/Decline controls) and **messages** (iMessage, SMS, WhatsApp, Telegram, Signal, etc.). Built with a versioned framing protocol so future modules (quick replies, HealthKit sync, media controls, remote camera shutter) drop in cleanly later.

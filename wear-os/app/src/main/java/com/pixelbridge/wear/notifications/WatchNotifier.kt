@@ -120,38 +120,27 @@ object WatchNotifier {
             .setContentIntent(openCallIntent)
             .setFullScreenIntent(openCallIntent, true)
 
-        if (call.canDecline) {
-            val declineIntent = PendingIntent.getBroadcast(
-                context,
-                11,
+        fun callAction(code: Int, command: String): PendingIntent =
+            PendingIntent.getBroadcast(
+                context, code,
                 Intent(context, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_DECLINE_CALL
+                    action = command
                     putExtra(NotificationActionReceiver.EXTRA_UID, call.notificationUid)
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(
-                0,
-                call.negativeLabel.ifBlank { context.getString(R.string.action_decline) },
-                declineIntent
-            )
-        }
 
-        if (call.canAnswer) {
-            val answerIntent = PendingIntent.getBroadcast(
-                context,
-                12,
-                Intent(context, NotificationActionReceiver::class.java).apply {
-                    action = NotificationActionReceiver.ACTION_ANSWER_CALL
-                    putExtra(NotificationActionReceiver.EXTRA_UID, call.notificationUid)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                0,
-                call.positiveLabel.ifBlank { context.getString(R.string.action_answer) },
-                answerIntent
-            )
+        val decline = if (call.canDecline) callAction(11, NotificationActionReceiver.ACTION_DECLINE_CALL) else null
+        val answer = if (call.canAnswer) callAction(12, NotificationActionReceiver.ACTION_ANSWER_CALL) else null
+        // CallStyle requires both actions. Respect the actions advertised by iOS.
+        if (decline != null && answer != null) {
+            val caller = androidx.core.app.Person.Builder()
+                .setName(call.callerName.ifBlank { "Incoming iPhone call" })
+                .build()
+            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer))
+        } else {
+            decline?.let { builder.addAction(0, call.negativeLabel.ifBlank { context.getString(R.string.action_decline) }, it) }
+            answer?.let { builder.addAction(0, call.positiveLabel.ifBlank { context.getString(R.string.action_answer) }, it) }
         }
 
         nm.notify(CALL_NOTIFICATION_ID, builder.build())

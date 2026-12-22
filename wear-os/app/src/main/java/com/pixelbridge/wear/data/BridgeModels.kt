@@ -37,6 +37,7 @@ data class BridgeLogEntry(
 )
 
 data class BridgePreferences(
+    val fitnessEnabled: Boolean = false,
     val callsEnabled: Boolean = true,
     val messagesEnabled: Boolean = true,
     val allowAllSocialApps: Boolean = true,
@@ -44,7 +45,7 @@ data class BridgePreferences(
 )
 
 object AppLabelMapper {
-    fun displayName(bundleId: String): String = when (bundleId) {
+    fun displayName(bundleId: String): String = if (bundleId.equals("com.microsoft.Office.Outlook", true)) "Outlook" else when (bundleId) {
         "com.apple.MobileSMS" -> "Messages"
         "com.apple.mobilephone" -> "Phone"
         "net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB" -> "WhatsApp"

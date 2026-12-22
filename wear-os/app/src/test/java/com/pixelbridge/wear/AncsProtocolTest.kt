@@ -18,6 +18,27 @@ import java.nio.charset.StandardCharsets
 
 class AncsProtocolTest {
 
+    @Test fun outlookCategoryRouting() {
+        for (category in listOf(AncsProtocol.CategoryId.EMAIL, AncsProtocol.CategoryId.SCHEDULE,
+            AncsProtocol.CategoryId.OTHER, AncsProtocol.CategoryId.BUSINESS_AND_FINANCE, AncsProtocol.CategoryId.SOCIAL)) {
+            val event = AncsProtocol.NotificationEvent(AncsProtocol.EventId.ADDED, 0, category, 1, 4L)
+            assertTrue(AncsProtocol.shouldFetchAttributes(event))
+            assertFalse(AncsProtocol.shouldFetchAttributes(event, messagesEnabled = false))
+            assertTrue(AncsProtocol.acceptsMessage(category, "com.microsoft.Office.Outlook", false))
+            if (category != AncsProtocol.CategoryId.SOCIAL)
+                assertFalse(AncsProtocol.acceptsMessage(category, "other.mail", true))
+        }
+    }
+
+    @Test fun fitnessWireFormat() {
+        val payload = BridgeFrameCodec.fitnessPayload(1700000000L, 1234, -1)
+        val frame = BridgeFrameCodec.encode(BridgeFrameCodec.Opcode.HEALTH_SYNC, 1, payload)
+        assertArrayEquals(byteArrayOf(1,48,1,0,12,0,-15,83,101,-46,4,0,0,-1,-1,-1,-1), frame)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun emptyFitnessRejected() { BridgeFrameCodec.fitnessPayload(1, -1, -1) }
+
     @Test
     fun parseNotificationSource_incomingCallWithActions() {
         val packet = byteArrayOf(

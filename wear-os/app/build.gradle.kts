@@ -11,8 +11,8 @@ android {
         applicationId = "com.pixelbridge.wear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     buildTypes {
@@ -22,6 +22,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        create("fast") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".fast"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -54,6 +60,8 @@ android {
 }
 
 dependencies {
+    implementation("com.google.guava:guava:33.2.1-android")
+    implementation("androidx.health:health-services-client:1.0.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
 

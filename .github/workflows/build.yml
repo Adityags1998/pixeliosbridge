@@ -34,7 +34,19 @@ jobs:
         with:
           gradle-version: 8.8
       - name: Run unit tests & build debug APK
-        run: gradle testDebugUnitTest assembleDebug
+        run: gradle testDebugUnitTest assembleDebug testFastUnitTest assembleFast
+      - name: Check optimized Health Services field names
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/build/outputs/apk/fast/app-fast.apk') as apk:
+              dex = [apk.read(n) for n in apk.namelist() if n.endswith('.dex')]
+              assert any(b'Landroidx/health/services/client/proto/DataProto$DataType;' in d and b'\x05name_\x00' in d for d in dex)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixelbridge-wear-fast-apk
+          path: wear-os/app/build/outputs/apk/fast/app-fast.apk
       - uses: actions/upload-artifact@v4
         with:
           name: pixelbridge-wear-debug-apk
@@ -54,6 +66,10 @@ jobs:
           unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
           /tmp/xcodegen/xcodegen/install.sh
           xcodegen --version
+      - name: Check watch fitness packet
+        run: |
+          swiftc PixelBridge/BLE/BridgeProtocol.swift PixelBridge/Views/ActivitySnapshot.swift Tests/main.swift -o /tmp/fitness-check
+          /tmp/fitness-check
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build unsigned iOS device app (.ipa)

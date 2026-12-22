@@ -92,6 +92,10 @@ class BridgeForegroundService : Service() {
             }
     }
 
+    private val fitness by lazy { FitnessMonitor(this) }
+    private var dataSubscribed = false
+    private var fitnessCapable = false
+    private var lastFitnessSend = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gattQueue = GattCommandQueue(TAG)
     private val ancsAssembler = AncsDataSourceAssembler()
@@ -212,6 +216,7 @@ class BridgeForegroundService : Service() {
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             mainHandler.post {
+                if (gatt !== this@BridgeForegroundService.gatt) return@post
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     backoff.reset()
                     BridgeStore.addLog("BLE connected to ${gatt.device.name ?: gatt.device.address}")
@@ -277,6 +282,8 @@ class BridgeForegroundService : Service() {
                     return@post
                 }
 
+                if (gatt !== this@BridgeForegroundService.gatt) return@post
+                dataSubscribed = false
                 val bridgeService = gatt.getService(BridgeUuids.BRIDGE_SERVICE)
                 val ancsService = gatt.getService(BridgeUuids.ANCS_SERVICE)
                 val gattService = gatt.getService(BridgeUuids.GENERIC_ATTRIBUTE_SERVICE)
@@ -333,9 +340,15 @@ class BridgeForegroundService : Service() {
         ) {
             val charUuid = descriptor.characteristic.uuid
             mainHandler.post {
+                if (gatt !== this@BridgeForegroundService.gatt) return@post
+                if (charUuid == BridgeUuids.ANCS_DATA_SOURCE) dataSubscribed = status == BluetoothGatt.GATT_SUCCESS
+                if (charUuid == BridgeUuids.ANCS_NOTIFICATION_SOURCE && (!dataSubscribed || status != BluetoothGatt.GATT_SUCCESS)) {
+                    BridgeStore.updateLinkHealth { it.copy(ancsReady = false, phase = LinkPhase.PAIRING,
+                        lastError = "Notification setup incomplete. Tap to reconnect.") }
+                }
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     when (charUuid) {
-                        BridgeUuids.ANCS_NOTIFICATION_SOURCE -> {
+                        BridgeUuids.ANCS_NOTIFICATION_SOURCE -> if (dataSubscribed) {
                             BridgeStore.addLog("ANCS ready — receiving Calls & Messages")
                             BridgeStore.updateLinkHealth {
                                 it.copy(
@@ -456,6 +469,7 @@ class BridgeForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        fitness.refresh()
         val action = intent?.action ?: ACTION_START
         when (action) {
             ACTION_START -> {
@@ -476,6 +490,7 @@ class BridgeForegroundService : Service() {
                 if (!address.isNullOrBlank()) {
                     stopScan()
                     pendingConnectAddress = address
+                    if (address != BridgeStore.getPairedDeviceAddress(this)) disableFitness()
                     BridgeStore.savePairedDevice(this, address, name)
                     connectToAddress(address, autoConnect = false)
                 }
@@ -493,6 +508,7 @@ class BridgeForegroundService : Service() {
                 stopHeartbeat()
                 mainHandler.removeCallbacks(reconnectRunnable)
                 closeGatt()
+                disableFitness()
                 BridgeStore.clearPairedDevice(this)
                 WatchNotifier.cancelCallNotification(this)
                 WatchNotifier.updateServiceNotification(this, "Not paired")
@@ -517,6 +533,7 @@ class BridgeForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        fitness.stop()
         stopScan()
         stopHeartbeat()
         mainHandler.removeCallbacks(reconnectRunnable)
@@ -632,7 +649,19 @@ class BridgeForegroundService : Service() {
         mainHandler.postDelayed(reconnectRunnable, delayMs)
     }
 
+    private fun disableFitness() {
+        BridgeStore.updatePreferences(this) { it.copy(fitnessEnabled = false) }
+        fitness.stop()
+    }
+
     private fun closeGatt() {
+        fitnessCapable = false
+        lastFitnessSend = 0L
+        mainHandler.removeCallbacks(attributeTimeout)
+        activeAttributeEvent = null
+        pendingEvents.clear()
+        eventByUid.clear()
+        ancsAssembler.reset()
         gattQueue.clear()
         val old = gatt
         gatt = null
@@ -660,6 +689,8 @@ class BridgeForegroundService : Service() {
                 status == BluetoothGatt.GATT_SUCCESS && value != null
             ) {
                 BridgeFrameCodec.parseCapabilities(value)?.let { caps ->
+                    fitnessCapable = caps.version == 1 &&
+                        (caps.featureMask and BridgeFrameCodec.FeatureFlag.HEALTH_SYNC) != 0
                     BridgeStore.addLog(
                         "iPhone app v${caps.version} (calls=${caps.callsEnabled}, msgs=${caps.messagesEnabled})"
                     )
@@ -691,8 +722,10 @@ class BridgeForegroundService : Service() {
         val event = AncsProtocol.parseNotificationSource(bytes) ?: return
 
         if (event.eventId == AncsProtocol.EventId.REMOVED) {
+            pendingEvents.removeIf { it.notificationUid == event.notificationUid }
             val prev = eventByUid.remove(event.notificationUid)
-            if (prev?.categoryId == AncsProtocol.CategoryId.INCOMING_CALL) {
+            if (prev?.categoryId == AncsProtocol.CategoryId.INCOMING_CALL &&
+                BridgeStore.activeCall.value?.notificationUid == event.notificationUid) {
                 WatchNotifier.cancelCallNotification(this)
             }
             BridgeStore.removeByUid(event.notificationUid)
@@ -710,13 +743,25 @@ class BridgeForegroundService : Service() {
         }
 
         eventByUid[event.notificationUid] = event
-        pendingEvents.addLast(event)
+        pendingEvents.removeIf { it.notificationUid == event.notificationUid }
+        if (event.categoryId == AncsProtocol.CategoryId.INCOMING_CALL) pendingEvents.addFirst(event)
+        else pendingEvents.addLast(event)
         if (activeAttributeEvent == null) {
             processNextPendingEvent()
         }
     }
 
+    private val attributeTimeout = Runnable {
+        if (activeAttributeEvent != null) {
+            BridgeStore.addLog("Notification details timed out")
+            activeAttributeEvent = null
+            ancsAssembler.reset()
+            processNextPendingEvent()
+        }
+    }
+
     private fun processNextPendingEvent() {
+        mainHandler.removeCallbacks(attributeTimeout)
         val currentGatt = gatt ?: return
         val next = pendingEvents.pollFirst() ?: run {
             activeAttributeEvent = null
@@ -728,6 +773,7 @@ class BridgeForegroundService : Service() {
             ?: return
 
         activeAttributeEvent = next
+        mainHandler.postDelayed(attributeTimeout, 12000L)
         ancsAssembler.beginRequest(next.notificationUid, AncsProtocol.DEFAULT_REQUESTED_ATTRIBUTES.size)
         val cmd = AncsProtocol.buildGetNotificationAttributesCommand(next.notificationUid)
         enqueueWriteCharacteristic(
@@ -740,8 +786,10 @@ class BridgeForegroundService : Service() {
     }
 
     private fun onAncsDataFragment(fragment: ByteArray) {
+        val active = activeAttributeEvent ?: return
         val attrs = ancsAssembler.appendFragment(fragment) ?: return
-        val event = activeAttributeEvent ?: eventByUid[attrs.notificationUid]
+        if (attrs.notificationUid != active.notificationUid) return
+        val event = eventByUid[attrs.notificationUid]?.takeIf { it === active }
         activeAttributeEvent = null
 
         if (event != null) {
@@ -779,14 +827,16 @@ class BridgeForegroundService : Service() {
                     WatchNotifier.showMessage(this, msg)
                     BridgeStore.addLog("${msg.appDisplayName}: ${msg.sender}")
                 }
-                event.categoryId == AncsProtocol.CategoryId.SOCIAL -> {
-                    if (AncsProtocol.isAllowedMessageApp(attrs.appIdentifier, prefs.allowAllSocialApps)) {
+                prefs.messagesEnabled && AncsProtocol.acceptsMessage(event.categoryId,
+                    attrs.appIdentifier, prefs.allowAllSocialApps) -> {
+                    run {
                         val msg = BridgeMessage(
                             notificationUid = attrs.notificationUid,
                             appIdentifier = attrs.appIdentifier,
                             appDisplayName = AppLabelMapper.displayName(attrs.appIdentifier),
-                            sender = attrs.title,
-                            body = attrs.message.ifBlank { attrs.subtitle },
+                            sender = attrs.title.ifBlank { AppLabelMapper.displayName(attrs.appIdentifier) },
+                            body = listOf(attrs.subtitle, attrs.message)
+                                .filter { it.isNotBlank() }.distinct().joinToString("\n"),
                             receivedAtMs = now
                         )
                         BridgeStore.upsertMessage(msg)
@@ -857,6 +907,23 @@ class BridgeForegroundService : Service() {
             ?: return
         heartbeatSequence = (heartbeatSequence + 1) and 0xFFFF
         lastPingSentAtMs = System.currentTimeMillis()
+        if (fitnessCapable && currentGatt.device.address == BridgeStore.getPairedDeviceAddress(this) &&
+            lastPingSentAtMs - lastFitnessSend >= 60000L) {
+            fitness.sample()?.let { sample ->
+                val frame = BridgeFrameCodec.encode(BridgeFrameCodec.Opcode.HEALTH_SYNC, heartbeatSequence, sample)
+                gattQueue.enqueue("fitness") {
+                    if (!fitness.permitted() || currentGatt !== gatt || !fitnessCapable) return@enqueue false
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        currentGatt.writeCharacteristic(ctrl, frame, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
+                    } else {
+                        ctrl.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        ctrl.value = frame
+                        currentGatt.writeCharacteristic(ctrl)
+                    }
+                }
+                lastFitnessSend = lastPingSentAtMs
+            }
+        }
         val watchBattery = readBatteryPercent()
         val packet = BridgeFrameCodec.encodePing(heartbeatSequence, watchBattery)
         enqueueWriteCharacteristic(

@@ -179,6 +179,13 @@ object AncsProtocol {
     /**
      * v1 Scope Filter: fast pre-filter on Notification Source category before querying Data Source.
      */
+    private val messageCategories = setOf(CategoryId.SOCIAL, CategoryId.EMAIL,
+        CategoryId.SCHEDULE, CategoryId.OTHER, CategoryId.BUSINESS_AND_FINANCE)
+
+    fun acceptsMessage(category: CategoryId, bundle: String, allSocial: Boolean): Boolean =
+        category in messageCategories && (bundle.equals("com.microsoft.Office.Outlook", true) ||
+            (category == CategoryId.SOCIAL && isAllowedMessageApp(bundle, allSocial)))
+
     fun shouldFetchAttributes(
         event: NotificationEvent,
         callsEnabled: Boolean = true,
@@ -187,8 +194,7 @@ object AncsProtocol {
         if (event.eventId == EventId.REMOVED) return false
         return when {
             event.categoryId.isCallCategory -> callsEnabled
-            event.categoryId == CategoryId.SOCIAL -> messagesEnabled
-            // Some VoIP or messaging apps report CategoryID.OTHER on iOS; keep disabled unless needed.
+            event.categoryId in messageCategories -> messagesEnabled
             else -> false
         }
     }
@@ -253,7 +259,7 @@ class AncsDataSourceAssembler {
             .int.toLong() and 0xFFFFFFFFL
 
         if (activeUid != null && uid != activeUid) {
-            reset()
+            buffer.reset()
             return null
         }
 

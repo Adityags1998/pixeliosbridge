@@ -8,6 +8,9 @@ struct ContentView: View {
                     Label("Bridge", systemImage: "applewatch.radiowaves.left.and.right")
                 }
 
+            FitnessView()
+                .tabItem { Label("Fitness", systemImage: "figure.walk") }
+
             SetupGuideView()
                 .tabItem {
                     Label("Setup", systemImage: "checklist")

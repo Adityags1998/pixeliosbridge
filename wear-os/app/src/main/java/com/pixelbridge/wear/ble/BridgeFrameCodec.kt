@@ -90,6 +90,12 @@ object BridgeFrameCodec {
         return Frame(version, opcode, sequence, payload)
     }
 
+    fun fitnessPayload(epochSeconds: Long, steps: Int, metres: Int): ByteArray {
+        require(epochSeconds in 1..0xffffffffL && steps >= -1 && metres >= -1 && (steps >= 0 || metres >= 0))
+        return ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(epochSeconds.toInt()).putInt(steps).putInt(metres).array()
+    }
+
     fun encodePing(sequence: Int, watchBatteryPercent: Int?): ByteArray {
         val batteryByte = (watchBatteryPercent?.coerceIn(0, 100) ?: 0xFF).toByte()
         return encode(Opcode.PING, sequence, byteArrayOf(batteryByte))

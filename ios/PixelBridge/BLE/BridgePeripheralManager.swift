@@ -21,6 +21,7 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
         case connected = "Watch Connected"
     }
 
+    @Published private(set) var activityDays = [ActivitySnapshot]()
     @Published var state: PeripheralState = .unknown
     @Published var isAdvertising: Bool = false
     @Published var connectedCentralsCount: Int = 0
@@ -78,6 +79,7 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
         var flags: BridgeProtocol.FeatureFlags = []
         if callsEnabled { flags.insert(.calls) }
         if messagesEnabled { flags.insert(.messages) }
+        flags.insert(.healthSync)
         return flags
     }
 
@@ -286,6 +288,20 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
                let opcode = BridgeProtocol.Opcode(rawValue: frame.opcode) {
 
                 switch opcode {
+                case .healthSync:
+                    guard frame.version == BridgeProtocol.version, data.count == 17,
+                          request.offset == 0,
+                          subscribedCentrals.contains(where: { $0.identifier == request.central.identifier }),
+                          let snapshot = ActivitySnapshot(payload: frame.payload) else {
+                        peripheral.respond(to: request, withResult: .invalidAttributeValueLength)
+                        continue
+                    }
+                    if !activityDays.contains(where: { $0.date > snapshot.date && Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }) {
+                        activityDays.removeAll { Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }
+                        activityDays.append(snapshot)
+                        activityDays.sort { $0.date > $1.date }
+                        activityDays = Array(activityDays.prefix(7))
+                    }
                 case .ping:
                     let watchBat: Int? = frame.payload.first.flatMap { $0 <= 100 ? Int($0) : nil }
                     let (phoneBat, isCharging) = readBatteryInfo()
