@@ -6,6 +6,16 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: "macOS runner label for iOS build"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
 
 jobs:
   wear-os:
@@ -32,14 +42,18 @@ jobs:
 
   ios:
     name: iOS Unsigned IPA Build (XcodeGen)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     defaults:
       run:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen (prebuilt release)
+        run: |
+          curl -sSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          /tmp/xcodegen/xcodegen/install.sh
+          xcodegen --version
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build unsigned iOS device app (.ipa)
