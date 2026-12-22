@@ -1,0 +1,21 @@
+# Gradle / Android
+.gradle/
+wear-os/.gradle/
+wear-os/build/
+wear-os/app/build/
+wear-os/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# iOS / Xcode
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/DerivedData/
+ios/build/
+.DS_Store
+
+# IDE
+.idea/
+*.iml

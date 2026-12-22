@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PixelBridge</string>
+    <string name="service_channel_name">iPhone Connection</string>
+    <string name="calls_channel_name">iPhone Calls</string>
+    <string name="messages_channel_name">iPhone Messages</string>
+    <string name="action_answer">Answer</string>
+    <string name="action_decline">Decline</string>
+    <string name="action_dismiss">Dismiss</string>
+</resources>

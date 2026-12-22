@@ -1,0 +1,78 @@
+# PixelBridge — iPhone ↔ Google Pixel Watch 2
+
+A dual-app Bluetooth Low Energy (BLE) + Apple Notification Center Service (ANCS) bridge connecting an **iPhone (iOS 15+)** to a **Google Pixel Watch 2 (Wear OS 4+)**.
+
+> **v1 Scope:** Reliable, drop-resistant connection + **incoming/missed calls** (with Caller ID and Answer/Decline controls) and **messages** (iMessage, SMS, WhatsApp, Telegram, Signal, etc.). Built with a versioned framing protocol so future modules (quick replies, HealthKit sync, media controls, remote camera shutter) drop in cleanly later.
+
+---
+
+## Project Layout
+
+```
+pixelwatch-ios-bridge/
+├── wear-os/            # Kotlin + Jetpack Compose for Wear OS companion app (Pixel Watch 2)
+├── ios/                # Swift 5.9 + SwiftUI + CoreBluetooth app (iPhone, XcodeGen ready)
+├── protocol/           # Shared BLE UUIDs, ANCS byte layouts, and heartbeat framing spec
+├── ARCHITECTURE.md     # Anti-drop engineering design & expansion roadmap
+└── .github/workflows/  # CI: Wear OS APK build/tests + macOS XcodeGen iOS build
+```
+
+---
+
+## Honest Platform Notes (Read First)
+
+1. **One-time Android setup for Pixel Watch 2:** Google requires activating a brand-new Pixel Watch once on an Android phone (Android 9+). After activation, enable Developer Options → ADB Debugging (over Wi-Fi) to install `PixelBridge` directly from your computer.
+2. **Incoming Calls & Messages via ANCS:** iOS exposes calls and messages natively over BLE ANCS once paired with *"Share System Notifications"* enabled. This works **even if the iOS app is suspended or killed** and requires no jailbreak or private APIs.
+3. **Call Audio on Watch Wrist:** v1 gives you ringing alerts, Caller ID, and **Answer / Decline** buttons from the watch over BLE ANCS. Routing two-way voice audio to the Pixel Watch 2 speaker/microphone requires Bluetooth Classic **HFP (Hands-Free Profile)**, which is tracked as a future milestone.
+4. **Building the iOS app:** Compiling and signing an iOS app requires **macOS + Xcode** (or a GitHub Actions `macos-latest` runner). This repo includes `ios/project.yml` so you can generate the Xcode project in one command.
+
+---
+
+## Quick Start
+
+### 1. Build & Install the Watch App (Pixel Watch 2)
+
+```bash
+cd wear-os
+gradle testDebugUnitTest assembleDebug
+# Output: wear-os/app/build/outputs/apk/debug/app-debug.apk
+
+# Connect to Pixel Watch 2 over Wi-Fi ADB (Settings → Developer options → Wireless debugging)
+adb connect <WATCH_IP>:<PORT>
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+### 2. Build & Install the iOS App (iPhone)
+
+On a Mac with Xcode 15+:
+
+```bash
+brew install xcodegen
+cd ios
+xcodegen generate
+open PixelBridge.xcodeproj
+```
+
+Select your Apple Developer team under **Signing & Capabilities**, connect your iPhone, and press **Run**.
+
+### 3. Pair & Lock In Zero-Drop Connection
+
+1. Open **PixelBridge** on your iPhone (keep it open for initial pairing).
+2. Open **PixelBridge** on your Pixel Watch 2 → tap **Pair iPhone** → select **PixelBridge iPhone**.
+3. Accept the Bluetooth pairing prompt on **both** devices.
+4. On iPhone: **Settings → Bluetooth → (i) next to Pixel Watch 2 → turn ON "Share System Notifications"**.
+5. On iPhone: **Settings → Notifications → Messages → Show Previews → Always (or When Unlocked)**.
+6. On Pixel Watch 2: **PixelBridge → Settings → Keep Alive** (disables battery optimization).
+
+---
+
+## Why It Stays Connected Without Drops
+
+- **Serialized `GattCommandQueue`** prevents Android GATT Error 133 caused by overlapping BLE calls.
+- **Encrypted bonding** lets Wear OS resolve Apple's rotating BLE Resolvable Private Addresses (RPAs).
+- **20-second `PING`/`PONG` heartbeat** keeps Wear OS from tearing down idle GATT connections (~30s OEM timeout).
+- **`autoConnect = true` + `CompanionDeviceService` + `WorkManager` watchdog + `BootReceiver`** recover automatically from range loss, Doze, and watch reboots.
+- **iOS `CBPeripheralManagerOptionRestoreIdentifierKey`** preserves BLE state across background suspension.
+- **ANCS `Service Changed` (0x2A05)** subscription automatically re-discovers ANCS whenever iOS republishes it.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [protocol/ble-protocol.md](protocol/ble-protocol.md) for full details.
