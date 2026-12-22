@@ -42,17 +42,31 @@ adb connect <WATCH_IP>:<PORT>
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-### 2. Build & Install the iOS App (iPhone)
+### 2. Install the iOS App on iPhone
 
-On a Mac with Xcode 15+:
+#### Option A — No Mac? (Windows / Sideloadly — Recommended)
+1. Open the latest **PixelBridge CI** run on GitHub Actions and download **`pixelbridge-ios-unsigned-ipa`**.
+2. Unzip it to get `PixelBridge-unsigned.ipa`.
+3. Install **Sideloadly** on Windows (free) and connect your iPhone by USB.
+4. Drag `PixelBridge-unsigned.ipa` into Sideloadly, enter your Apple ID, and click **Start** to sign & install it.
+5. On iPhone: **Settings → General → VPN & Device Management** → trust your Apple ID, and enable **Developer Mode** if prompted.
 
+*(Note: Free Apple ID signatures expire every 7 days; Sideloadly can auto-refresh over Wi-Fi.)*
+
+#### Option B — Watch-Only Mode (No iPhone App Needed!)
+Because iOS hosts **ANCS** natively, the Wear OS app can receive **calls and messages without installing anything on your iPhone**:
+1. Pair your **Pixel Watch 2** directly with your **iPhone** over Bluetooth.
+2. On iPhone: **Settings → Bluetooth → `(i)` next to Pixel Watch 2 → turn ON `Share System Notifications`**.
+3. On Pixel Watch 2: open **PixelBridge → Pair iPhone** → select your already-paired iPhone from the list.
+*(Installing the iPhone companion app later adds the 20s heartbeat keepalive, iPhone battery level on the watch, and future expansion modules.)*
+
+#### Option C — Mac with Xcode 15+
 ```bash
 brew install xcodegen
 cd ios
 xcodegen generate
 open PixelBridge.xcodeproj
 ```
-
 Select your Apple Developer team under **Signing & Capabilities**, connect your iPhone, and press **Run**.
 
 ### 3. Pair & Lock In Zero-Drop Connection
