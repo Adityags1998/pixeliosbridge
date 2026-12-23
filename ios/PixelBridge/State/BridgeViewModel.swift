@@ -28,21 +28,31 @@ final class BridgeViewModel: ObservableObject {
         peripheral.messagesEnabled = savedMessages
     }
 
+    @Published var testStatus: String?
+
     func sendTestMessageNotification() {
+        testStatus = "Checking notification permission…"
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
+            guard granted else {
+                DispatchQueue.main.async { self.testStatus = "Allow notifications for PixelBridge in iPhone Settings." }
+                return
+            }
             let content = UNMutableNotificationContent()
             content.title = "PixelBridge Test"
             content.body = "If you see this on your Pixel Watch 2, ANCS messages are working!"
             content.sound = .default
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 8, repeats: false)
             let req = UNNotificationRequest(
                 identifier: "pixelbridge.test.\(UUID().uuidString)",
                 content: content,
                 trigger: trigger
             )
-            center.add(req)
+            center.add(req) { error in
+                DispatchQueue.main.async {
+                    self.testStatus = error == nil ? "Lock your iPhone now. Check the watch in 8 seconds." : "Could not schedule the alert."
+                }
+            }
         }
     }
 }

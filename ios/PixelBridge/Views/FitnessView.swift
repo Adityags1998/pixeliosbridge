@@ -3,9 +3,15 @@ import SwiftUI
 struct FitnessView: View {
     @EnvironmentObject private var bridge: BridgePeripheralManager
 
+    @State private var confirming = false
+
     var body: some View {
         NavigationView {
             List {
+                if let error = bridge.storageError { Text(error).foregroundColor(.red) }
+                if let sync = bridge.lastSync {
+                    HStack { Label("Received", systemImage: "checkmark.circle"); Spacer(); Text(sync, style: .time) }
+                }
                 if bridge.activityDays.isEmpty {
                     Section {
                         Label("Waiting for activity", systemImage: "figure.walk")
@@ -37,11 +43,19 @@ struct FitnessView: View {
                     }
                 }
                 Section {
-                    Text("Daily watch totals, not additional steps. Up to seven days stay in memory while PixelBridge runs. No Apple Health or cloud export.")
+                    Text("Daily watch totals replace previous readings. Your last seven recorded days stay on this iPhone. Turn off Share fitness on the watch to stop new updates.")
                         .font(.footnote).foregroundColor(.secondary)
                 }
             }
             .navigationTitle("Fitness")
+            .toolbar {
+                if !bridge.activityDays.isEmpty {
+                    Button("Clear") { confirming = true }
+                }
+            }
+            .confirmationDialog("Clear saved activity?", isPresented: $confirming) {
+                Button("Delete activity history", role: .destructive) { bridge.clearHistory() }
+            } message: { Text("New samples will still arrive if sharing is enabled.") }
         }
     }
 }

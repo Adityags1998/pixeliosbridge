@@ -22,7 +22,11 @@ struct StatusView: View {
                             .fill(statusColor)
                             .frame(width: 14, height: 14)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(peripheral.state.rawValue)
+                            TimelineView(.periodic(from: .now, by: 10)) { clock in
+                                Text(peripheral.state == .connected &&
+                                    clock.date.timeIntervalSince(peripheral.lastHeartbeatAt ?? .distantPast) > 90
+                                    ? "Waiting for watch ping" : peripheral.state.rawValue)
+                            }
                                 .font(.headline)
                             Text(peripheral.isAdvertising ? "Advertising PixelBridge BLE" : "BLE standby")
                                 .font(.caption)
@@ -31,6 +35,10 @@ struct StatusView: View {
                     }
                     .padding(.vertical, 4)
 
+                    if peripheral.state != .connected {
+                        Text("Already paired? Keep this screen open and tap Reconnect Now on the watch.")
+                            .font(.footnote).foregroundColor(.secondary)
+                    }
                     if let bat = peripheral.lastWatchBatteryPercent {
                         KeyValueRow(label: "Pixel Watch 2 Battery", value: "\(bat)%")
                     }
@@ -48,25 +56,28 @@ struct StatusView: View {
                 }
 
                 Section {
-                    KeyValueRow(label: "Incoming & Missed Calls", value: viewModel.callsEnabled ? "Active" : "Paused")
-                    KeyValueRow(label: "Messages & Chat Apps", value: viewModel.messagesEnabled ? "Active" : "Paused")
+                    KeyValueRow(label: "Incoming & Missed Calls", value: viewModel.callsEnabled ? "Allowed" : "Paused")
+                    KeyValueRow(label: "Messages & Chat Apps", value: viewModel.messagesEnabled ? "Allowed" : "Paused")
                 } header: {
-                    Text("v1 Scope")
+                    Text("Companion permissions")
                 } footer: {
                     Text("ANCS runs at the iOS system level once paired, so calls and messages keep delivering even if this app is suspended in the background.")
                 }
 
                 Section {
                     Button {
-                        peripheral.startAdvertisingIfReady()
+                        peripheral.restartBeacon()
                     } label: {
                         Label("Restart BLE Beacon", systemImage: "antenna.radiowaves.left.and.right")
                     }
 
+                    if let result = viewModel.testStatus {
+                        Text(result).font(.footnote).foregroundColor(.secondary)
+                    }
                     Button {
                         viewModel.sendTestMessageNotification()
                     } label: {
-                        Label("Send Test Notification (2s)", systemImage: "bell.badge")
+                        Label("Send test alert in 8 seconds", systemImage: "bell.badge")
                     }
                 }
 

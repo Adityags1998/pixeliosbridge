@@ -6,6 +6,8 @@ import java.util.UUID
  * Shared GATT UUID constants matching protocol/ble-protocol.md and iOS BridgeUuids.swift.
  */
 object BridgeUuids {
+    val AMS_SERVICE = UUID.fromString("89D3502B-0F36-433A-8EF4-C502AD55F8DC")
+    val AMS_REMOTE = UUID.fromString("9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2")
     // Standard Client Characteristic Configuration Descriptor (CCCD)
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 

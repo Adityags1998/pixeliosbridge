@@ -64,6 +64,7 @@ class GattCommandQueue(
         pending = next
         handler.postDelayed(timeoutRunnable, timeoutMs)
         handler.post {
+            if (pending !== next) return@post
             val started = try {
                 next.action()
             } catch (t: Throwable) {

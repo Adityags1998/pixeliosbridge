@@ -85,7 +85,7 @@ object BridgeFrameCodec {
         val opcode = bytes[1].toInt() and 0xFF
         val sequence = (bytes[2].toInt() and 0xFF) or ((bytes[3].toInt() and 0xFF) shl 8)
         val length = bytes[4].toInt() and 0xFF
-        if (bytes.size < 5 + length) return null
+        if (length > MAX_PAYLOAD_LENGTH || bytes.size != 5 + length) return null
         val payload = bytes.copyOfRange(5, 5 + length)
         return Frame(version, opcode, sequence, payload)
     }

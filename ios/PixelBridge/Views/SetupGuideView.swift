@@ -4,36 +4,15 @@ struct SetupGuideView: View {
     var body: some View {
         NavigationView {
             List {
-                Section("One-Time Setup") {
-                    StepRow(
-                        number: 1,
-                        title: "Activate Pixel Watch 2 once",
-                        detail: "Google requires initial watch setup on an Android phone (Android 9+). After that, install PixelBridge on the watch via ADB over Wi-Fi."
-                    )
-                    StepRow(
-                        number: 2,
-                        title: "Pair from PixelBridge on Watch",
-                        detail: "Keep this iPhone app open, tap Pair iPhone on the watch, select \"PixelBridge iPhone\", and accept the Bluetooth pairing prompt on both screens."
-                    )
-                    StepRow(
-                        number: 3,
-                        title: "Enable Share System Notifications",
-                        detail: "On iPhone, open Settings → Bluetooth → tap (i) next to Pixel Watch 2 → turn ON \"Share System Notifications\". This unlocks calls & messages over ANCS."
-                    )
-                    StepRow(
-                        number: 4,
-                        title: "Allow Lock Screen Previews",
-                        detail: "Open Settings → Notifications → Messages (and WhatsApp/etc.) and set \"Show Previews\" to Always or When Unlocked so message text arrives on your wrist."
-                    )
-                    StepRow(
-                        number: 5,
-                        title: "Keep Watch Service Alive",
-                        detail: "On Pixel Watch 2, open PixelBridge → Settings → Keep Alive to disable battery optimization for uninterrupted auto-reconnect."
-                    )
+                Section("Connect your watch") {
+                    StepRow(number: 1, title: "Open the bridge", detail: "Allow Bluetooth on this iPhone and keep PixelBridge open. If already paired, tap Reconnect Now on the watch. Otherwise choose Pair iPhone and confirm pairing on both devices.")
+                    StepRow(number: 2, title: "Allow alerts", detail: "In iPhone Settings → Bluetooth, open the information button beside the watch and enable Share System Notifications. Allow Notification Center for Outlook and your chat apps.")
+                    StepRow(number: 3, title: "Test delivery", detail: "Wait for a heartbeat on the Bridge tab. Send a test alert and lock the phone. Wear the watch for popups. Focus and work policies may limit alerts.")
+                    StepRow(number: 4, title: "Share activity", detail: "In PixelBridge Fast → Settings, enable Share fitness and grant activity access. Check Fitness after walking. Updates arrive in batches.")
+                    StepRow(number: 5, title: "Control media", detail: "Start music on the iPhone. Supported playback and volume controls appear on the watch home screen when iOS makes them available.")
                 }
-
-                Section("Known v1 Boundaries") {
-                    Text("Incoming calls ring on your watch with Caller ID plus Answer and Decline controls. Two-way voice audio on the watch speaker requires Bluetooth Classic HFP, planned for a later milestone.")
+                Section("Call audio") {
+                    Text("Answer and Decline control your iPhone. To use the watch speaker and microphone, a separate hands-free connection must be available as an audio destination during the call.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }

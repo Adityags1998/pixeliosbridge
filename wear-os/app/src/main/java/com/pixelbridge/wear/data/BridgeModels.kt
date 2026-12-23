@@ -45,7 +45,7 @@ data class BridgePreferences(
 )
 
 object AppLabelMapper {
-    fun displayName(bundleId: String): String = if (bundleId.equals("com.microsoft.Office.Outlook", true)) "Outlook" else when (bundleId) {
+    fun displayName(bundleId: String): String = if (bundleId.startsWith("com.pixelbridge.ios")) "PixelBridge" else if (bundleId.equals("com.microsoft.Office.Outlook", true)) "Outlook" else when (bundleId) {
         "com.apple.MobileSMS" -> "Messages"
         "com.apple.mobilephone" -> "Phone"
         "net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB" -> "WhatsApp"

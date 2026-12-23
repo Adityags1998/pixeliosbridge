@@ -19,6 +19,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val uid = intent.getLongExtra(EXTRA_UID, -1L)
         if (uid < 0L) return
 
+        // A negative ANCS action may delete mail or decline an invitation.
+        // The watch Dismiss button is intentionally local.
+        if (intent.action == ACTION_DISMISS_MESSAGE) {
+            com.pixelbridge.wear.notifications.WatchNotifier.cancelMessage(context, uid)
+            com.pixelbridge.wear.data.BridgeStore.removeByUid(uid)
+            return
+        }
+        if (intent.action != ACTION_ANSWER_CALL && intent.action != ACTION_DECLINE_CALL) return
         val positive = intent.action == ACTION_ANSWER_CALL
         context.startService(BridgeForegroundService.ancsActionIntent(context, uid, positive))
     }

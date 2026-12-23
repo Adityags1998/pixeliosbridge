@@ -117,6 +117,7 @@ object BridgeStore {
     }
 
     fun removeByUid(uid: Long) {
+        _messages.update { list -> list.filterNot { it.notificationUid == uid } }
         if (_activeCall.value?.notificationUid == uid) {
             _activeCall.value = null
         }

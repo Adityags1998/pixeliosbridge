@@ -67,6 +67,7 @@ class BridgeForegroundService : Service() {
         const val ACTION_FORCE_RECONNECT = "com.pixelbridge.wear.FORCE_RECONNECT"
         const val ACTION_DISCONNECT = "com.pixelbridge.wear.DISCONNECT"
         const val ACTION_SEND_ANCS_ACTION = "com.pixelbridge.wear.SEND_ANCS_ACTION"
+        const val ACTION_MEDIA = "com.pixelbridge.wear.MEDIA"
         const val ACTION_PING_NOW = "com.pixelbridge.wear.PING_NOW"
 
         const val EXTRA_DEVICE_ADDRESS = "device_address"
@@ -232,8 +233,9 @@ class BridgeForegroundService : Service() {
                     gattQueue.clear()
                     gattQueue.enqueue("requestMtu") { gatt.requestMtu(247) }
                     // Give bonded iOS links a brief window to settle encryption before discovery
-                    mainHandler.postDelayed({ gatt.discoverServices() }, 400L)
+                    mainHandler.postDelayed({ if (gatt === this@BridgeForegroundService.gatt) gatt.discoverServices() }, 400L)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    clearCompanion()
                     stopHeartbeat()
                     gattQueue.clear()
                     ancsAssembler.reset()
@@ -330,6 +332,10 @@ class BridgeForegroundService : Service() {
                 bridgeService?.getCharacteristic(BridgeUuids.BRIDGE_CAPABILITIES_CHAR)?.let { caps ->
                     gattQueue.enqueue("readCapabilities") { gatt.readCharacteristic(caps) }
                 }
+                BridgeStore.updateLinkHealth { it.copy(mediaCommands = emptySet()) }
+                gatt.getService(BridgeUuids.AMS_SERVICE)?.getCharacteristic(BridgeUuids.AMS_REMOTE)?.let {
+                    enqueueEnableNotification(gatt, it, false, "mediaCommands")
+                }
             }
         }
 
@@ -413,6 +419,7 @@ class BridgeForegroundService : Service() {
             status: Int
         ) {
             mainHandler.post {
+                if (gatt !== this@BridgeForegroundService.gatt) return@post
                 if (characteristic.uuid == BridgeUuids.ANCS_CONTROL_POINT && status != BluetoothGatt.GATT_SUCCESS) {
                     BridgeStore.addLog("ANCS Control Point write failed ($status)")
                     ancsAssembler.reset()
@@ -470,6 +477,7 @@ class BridgeForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         fitness.refresh()
+        if (!fitness.permitted()) BridgeStore.updateLinkHealth { it.copy(fitnessAck = false) }
         val action = intent?.action ?: ACTION_START
         when (action) {
             ACTION_START -> {
@@ -516,13 +524,22 @@ class BridgeForegroundService : Service() {
             ACTION_SEND_ANCS_ACTION -> {
                 val uid = intent?.getLongExtra(EXTRA_UID, -1L) ?: -1L
                 val positive = intent?.getBooleanExtra(EXTRA_POSITIVE, false) ?: false
-                if (uid >= 0L) {
+                if (uid >= 0L && BridgeStore.activeCall.value?.notificationUid == uid) {
                     sendAncsAction(
                         uid,
                         if (positive) AncsProtocol.ActionId.POSITIVE else AncsProtocol.ActionId.NEGATIVE
                     )
                     WatchNotifier.cancelCallNotification(this)
                     BridgeStore.removeByUid(uid)
+                }
+            }
+            ACTION_MEDIA -> {
+                val cmd = intent?.getIntExtra("command", -1) ?: -1
+                val link = gatt
+                val remote = link?.getService(BridgeUuids.AMS_SERVICE)?.getCharacteristic(BridgeUuids.AMS_REMOTE)
+                if (link != null && remote != null && cmd in 2..6 && cmd in BridgeStore.linkHealth.value.mediaCommands) {
+                    enqueueWriteCharacteristic(link, remote, byteArrayOf(cmd.toByte()),
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT, "media:$cmd")
                 }
             }
             ACTION_PING_NOW -> sendHeartbeatPing()
@@ -654,7 +671,17 @@ class BridgeForegroundService : Service() {
         fitness.stop()
     }
 
+    private fun clearCompanion() {
+        fitnessCapable = false
+        lastFitnessSend = 0L
+        BridgeStore.updateLinkHealth { it.copy(mediaCommands = emptySet(), phoneCallsAllowed = true,
+            phoneMessagesAllowed = true, controlChannelReady = false, lastHeartbeatMs = null,
+            lastRttMs = null, phoneBatteryPercent = null, fitnessAck = false, ancsReady = false) }
+    }
+
     private fun closeGatt() {
+        stopHeartbeat()
+        clearCompanion()
         fitnessCapable = false
         lastFitnessSend = 0L
         mainHandler.removeCallbacks(attributeTimeout)
@@ -689,8 +716,7 @@ class BridgeForegroundService : Service() {
                 status == BluetoothGatt.GATT_SUCCESS && value != null
             ) {
                 BridgeFrameCodec.parseCapabilities(value)?.let { caps ->
-                    fitnessCapable = caps.version == 1 &&
-                        (caps.featureMask and BridgeFrameCodec.FeatureFlag.HEALTH_SYNC) != 0
+                    applyCapabilities(caps)
                     BridgeStore.addLog(
                         "iPhone app v${caps.version} (calls=${caps.callsEnabled}, msgs=${caps.messagesEnabled})"
                     )
@@ -706,7 +732,11 @@ class BridgeForegroundService : Service() {
         value: ByteArray
     ) {
         mainHandler.post {
+            if (gatt !== this@BridgeForegroundService.gatt) return@post
             when (uuid) {
+                BridgeUuids.AMS_REMOTE -> BridgeStore.updateLinkHealth {
+                    it.copy(mediaCommands = value.map { byte -> byte.toInt() }.toSet())
+                }
                 BridgeUuids.SERVICE_CHANGED_CHAR -> {
                     BridgeStore.addLog("iOS services changed — rediscovering ANCS")
                     gatt.discoverServices()
@@ -724,6 +754,7 @@ class BridgeForegroundService : Service() {
         if (event.eventId == AncsProtocol.EventId.REMOVED) {
             pendingEvents.removeIf { it.notificationUid == event.notificationUid }
             val prev = eventByUid.remove(event.notificationUid)
+            WatchNotifier.cancelMessage(this, event.notificationUid)
             if (prev?.categoryId == AncsProtocol.CategoryId.INCOMING_CALL &&
                 BridgeStore.activeCall.value?.notificationUid == event.notificationUid) {
                 WatchNotifier.cancelCallNotification(this)
@@ -738,7 +769,8 @@ class BridgeForegroundService : Service() {
         }
 
         val prefs = BridgeStore.preferences.value
-        if (!AncsProtocol.shouldFetchAttributes(event, prefs.callsEnabled, prefs.messagesEnabled)) {
+        if (!AncsProtocol.shouldFetchAttributes(event, prefs.callsEnabled && BridgeStore.linkHealth.value.phoneCallsAllowed,
+            prefs.messagesEnabled && BridgeStore.linkHealth.value.phoneMessagesAllowed)) {
             return
         }
 
@@ -792,7 +824,10 @@ class BridgeForegroundService : Service() {
         val event = eventByUid[attrs.notificationUid]?.takeIf { it === active }
         activeAttributeEvent = null
 
-        if (event != null) {
+        val link = BridgeStore.linkHealth.value
+        if (event != null && AncsProtocol.shouldFetchAttributes(event,
+            BridgeStore.preferences.value.callsEnabled && link.phoneCallsAllowed,
+            BridgeStore.preferences.value.messagesEnabled && link.phoneMessagesAllowed)) {
             val now = System.currentTimeMillis()
             val prefs = BridgeStore.preferences.value
 
@@ -851,12 +886,25 @@ class BridgeForegroundService : Service() {
         processNextPendingEvent()
     }
 
+    private fun applyCapabilities(caps: BridgeFrameCodec.Capabilities) {
+        if (caps.version != BridgeFrameCodec.PROTOCOL_VERSION) return
+        fitnessCapable = caps.featureMask and BridgeFrameCodec.FeatureFlag.HEALTH_SYNC != 0
+        BridgeStore.updateLinkHealth { it.copy(phoneCallsAllowed = caps.callsEnabled,
+            phoneMessagesAllowed = caps.messagesEnabled) }
+    }
+
     private fun onBridgeControlFrame(bytes: ByteArray) {
         val frame = BridgeFrameCodec.decode(bytes) ?: return
+        if (frame.version != BridgeFrameCodec.PROTOCOL_VERSION) return
         when (frame.opcode) {
+            BridgeFrameCodec.Opcode.HEALTH_SYNC -> if (frame.payload.contentEquals(byteArrayOf(1))) {
+                BridgeStore.updateLinkHealth { it.copy(fitnessAck = true) }
+            }
             BridgeFrameCodec.Opcode.PONG -> {
                 val now = System.currentTimeMillis()
                 val rtt = if (lastPingSentAtMs > 0L) (now - lastPingSentAtMs).coerceAtLeast(0L) else null
+                if (frame.payload.size == 7)
+                    BridgeFrameCodec.parseCapabilities(frame.payload.copyOfRange(2, 7))?.let(::applyCapabilities)
                 val pong = BridgeFrameCodec.parsePong(frame.payload)
                 BridgeStore.updateLinkHealth {
                     it.copy(
@@ -868,7 +916,7 @@ class BridgeForegroundService : Service() {
                 }
             }
             BridgeFrameCodec.Opcode.CONFIG_UPDATE -> {
-                BridgeStore.addLog("Received config update from iPhone")
+                BridgeFrameCodec.parseCapabilities(frame.payload)?.let(::applyCapabilities)
             }
         }
     }
@@ -933,10 +981,7 @@ class BridgeForegroundService : Service() {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
             "ping:$heartbeatSequence"
         )
-        try {
-            currentGatt.readRemoteRssi()
-        } catch (_: Throwable) {
-        }
+
     }
 
     private fun readBatteryPercent(): Int? {

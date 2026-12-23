@@ -183,7 +183,7 @@ object AncsProtocol {
         CategoryId.SCHEDULE, CategoryId.OTHER, CategoryId.BUSINESS_AND_FINANCE)
 
     fun acceptsMessage(category: CategoryId, bundle: String, allSocial: Boolean): Boolean =
-        category in messageCategories && (bundle.equals("com.microsoft.Office.Outlook", true) ||
+        category in messageCategories && (bundle.startsWith("com.pixelbridge.ios") || bundle.equals("com.microsoft.Office.Outlook", true) ||
             (category == CategoryId.SOCIAL && isAllowedMessageApp(bundle, allSocial)))
 
     fun shouldFetchAttributes(

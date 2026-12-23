@@ -1,6 +1,6 @@
 import Foundation
 
-struct ActivitySnapshot {
+struct ActivitySnapshot: Codable, Equatable {
     let date: Date
     let steps: Int?
     let metres: Int?
@@ -24,5 +24,16 @@ struct ActivitySnapshot {
         date = timestamp
         steps = count < 0 ? nil : count
         metres = distance < 0 ? nil : distance
+    }
+}
+
+extension ActivitySnapshot {
+    static func merging(_ latest: ActivitySnapshot, into days: [ActivitySnapshot],
+                        calendar: Calendar = .current) -> [ActivitySnapshot] {
+        let others = days.filter { !calendar.isDate($0.date, inSameDayAs: latest.date) }
+        if days.contains(where: { $0.date > latest.date && calendar.isDate($0.date, inSameDayAs: latest.date) }) {
+            return days
+        }
+        return Array((others + [latest]).sorted { $0.date > $1.date }.prefix(7))
     }
 }

@@ -22,6 +22,53 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
     }
 
     @Published private(set) var activityDays = [ActivitySnapshot]()
+    @Published private(set) var storageError: String?
+    @Published private(set) var lastSync: Date?
+
+    private var historyURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WatchActivity", isDirectory: true)
+            .appendingPathComponent("daily.json")
+    }
+
+    func clearHistory() {
+        do {
+            if FileManager.default.fileExists(atPath: historyURL.path) {
+                try FileManager.default.removeItem(at: historyURL)
+            }
+            activityDays = []
+            storageError = nil
+            lastSync = nil
+        } catch { storageError = "Could not clear saved activity." }
+    }
+
+    private func save(_ sample: ActivitySnapshot) -> Bool {
+        let days = ActivitySnapshot.merging(sample, into: activityDays)
+        if days != activityDays {
+            do {
+                var folder = historyURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var options = URLResourceValues()
+                options.isExcludedFromBackup = true
+                try folder.setResourceValues(options)
+                try JSONEncoder().encode(days).write(to: historyURL,
+                    options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                activityDays = days
+                storageError = nil
+            } catch {
+                storageError = "Could not save activity. Unlock your phone and try again."
+                return false
+            }
+        }
+        lastSync = Date()
+        return true
+    }
+
+    func restartBeacon() {
+        guard peripheralManager.state == .poweredOn else { return }
+        stopAdvertising()
+        if serviceAdded { startAdvertisingIfReady() } else { setupService() }
+    }
     @Published var state: PeripheralState = .unknown
     @Published var isAdvertising: Bool = false
     @Published var connectedCentralsCount: Int = 0
@@ -44,6 +91,10 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        if let data = try? Data(contentsOf: historyURL),
+           let saved = try? JSONDecoder().decode([ActivitySnapshot].self, from: data) {
+            activityDays = Array(saved.prefix(7))
+        }
         UIDevice.current.isBatteryMonitoringEnabled = true
         peripheralManager = CBPeripheralManager(
             delegate: self,
@@ -88,7 +139,7 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
 
         let control = CBMutableCharacteristic(
             type: BridgeUuids.controlCharacteristic,
-            properties: [.write, .writeWithoutResponse, .notify],
+            properties: [.write, .writeWithoutResponse, .notify, .notifyEncryptionRequired],
             value: nil,
             permissions: [.writeEncryptionRequired]
         )
@@ -120,15 +171,16 @@ final class BridgePeripheralManager: NSObject, ObservableObject {
     }
 
     private func publishCapabilities() {
-        guard let capsChar = capabilitiesCharacteristic else { return }
+        guard let ctrl = controlCharacteristic else { return }
         let payload = BridgeProtocol.encodeCapabilities(flags: currentFeatureFlags())
         guard !subscribedCentrals.isEmpty else { return }
-        enqueueOrSend(payload, on: capsChar)
+        enqueueOrSend(BridgeProtocol.encode(opcode: .configUpdate, sequence: 0, payload: payload), on: ctrl)
     }
 
     private func enqueueOrSend(_ data: Data, on characteristic: CBMutableCharacteristic) {
         let sent = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: nil)
         if !sent {
+            if pendingOutgoingFrames.count >= 12 { pendingOutgoingFrames.removeFirst() }
             pendingOutgoingFrames.append(data)
         }
     }
@@ -176,6 +228,13 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
                 self.startAdvertisingIfReady()
                 self.state = self.subscribedCentrals.isEmpty ? .advertising : .connected
             case .poweredOff:
+                self.subscribedCentrals.removeAll()
+                self.pendingOutgoingFrames.removeAll()
+                self.connectedCentralsCount = 0
+                self.serviceAdded = false
+                self.controlCharacteristic = nil
+                self.capabilitiesCharacteristic = nil
+                self.bondTriggerCharacteristic = nil
                 self.state = .poweredOff
                 self.isAdvertising = false
                 self.log("Bluetooth powered off")
@@ -197,6 +256,8 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
                     switch mutable.uuid {
                     case BridgeUuids.controlCharacteristic:
                         controlCharacteristic = mutable
+                        subscribedCentrals = mutable.subscribedCentrals ?? []
+                        connectedCentralsCount = subscribedCentrals.count
                     case BridgeUuids.capabilitiesCharacteristic:
                         capabilitiesCharacteristic = mutable
                     case BridgeUuids.bondTriggerCharacteristic:
@@ -239,6 +300,7 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
         central: CBCentral,
         didSubscribeTo characteristic: CBCharacteristic
     ) {
+        guard characteristic.uuid == BridgeUuids.controlCharacteristic else { return }
         if !subscribedCentrals.contains(where: { $0.identifier == central.identifier }) {
             subscribedCentrals.append(central)
         }
@@ -254,6 +316,8 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
         central: CBCentral,
         didUnsubscribeFrom characteristic: CBCharacteristic
     ) {
+        guard characteristic.uuid == BridgeUuids.controlCharacteristic else { return }
+        pendingOutgoingFrames.removeAll()
         subscribedCentrals.removeAll { $0.identifier == central.identifier }
         DispatchQueue.main.async {
             self.connectedCentralsCount = self.subscribedCentrals.count
@@ -281,6 +345,12 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        guard let first = requests.first else { return }
+        guard requests.count == 1, first.offset == 0, first.characteristic.uuid == BridgeUuids.controlCharacteristic,
+              let raw = first.value, BridgeProtocol.decode(raw) != nil else {
+            peripheral.respond(to: first, withResult: .invalidAttributeValueLength)
+            return
+        }
         for request in requests {
             if request.characteristic.uuid == BridgeUuids.controlCharacteristic,
                let data = request.value,
@@ -296,11 +366,13 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
                         peripheral.respond(to: request, withResult: .invalidAttributeValueLength)
                         continue
                     }
-                    if !activityDays.contains(where: { $0.date > snapshot.date && Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }) {
-                        activityDays.removeAll { Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }
-                        activityDays.append(snapshot)
-                        activityDays.sort { $0.date > $1.date }
-                        activityDays = Array(activityDays.prefix(7))
+                    guard save(snapshot) else {
+                        peripheral.respond(to: request, withResult: .unlikelyError)
+                        return
+                    }
+                    if let ctrl = controlCharacteristic {
+                        let ack = BridgeProtocol.encode(opcode: .healthSync, sequence: frame.sequence, payload: Data([1]))
+                        enqueueOrSend(ack, on: ctrl)
                     }
                 case .ping:
                     let watchBat: Int? = frame.payload.first.flatMap { $0 <= 100 ? Int($0) : nil }
@@ -308,7 +380,7 @@ extension BridgePeripheralManager: CBPeripheralManagerDelegate {
                     let pong = BridgeProtocol.encodePong(
                         sequence: frame.sequence,
                         batteryPercent: phoneBat,
-                        isCharging: isCharging
+                        isCharging: isCharging, flags: currentFeatureFlags()
                     )
                     if let ctrl = controlCharacteristic {
                         enqueueOrSend(pong, on: ctrl)

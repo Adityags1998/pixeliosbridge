@@ -53,12 +53,12 @@ enum BridgeProtocol {
         let opcode = bytes[1]
         let sequence = UInt16(bytes[2]) | (UInt16(bytes[3]) << 8)
         let length = Int(bytes[4])
-        guard bytes.count >= 5 + length else { return nil }
+        guard version == Self.version, length <= 240, bytes.count == 5 + length else { return nil }
         let payload = Data(bytes[5..<(5 + length)])
         return Frame(version: version, opcode: opcode, sequence: sequence, payload: payload)
     }
 
-    static func encodePong(sequence: UInt16, batteryPercent: Int?, isCharging: Bool) -> Data {
+    static func encodePong(sequence: UInt16, batteryPercent: Int?, isCharging: Bool, flags: FeatureFlags? = nil) -> Data {
         let batByte: UInt8
         if let pct = batteryPercent, (0...100).contains(pct) {
             batByte = UInt8(pct)
@@ -66,7 +66,9 @@ enum BridgeProtocol {
             batByte = 0xFF
         }
         let flagsByte: UInt8 = isCharging ? 0x01 : 0x00
-        return encode(opcode: .pong, sequence: sequence, payload: Data([batByte, flagsByte]))
+        var payload = Data([batByte, flagsByte])
+        if let flags = flags { payload.append(encodeCapabilities(flags: flags)) }
+        return encode(opcode: .pong, sequence: sequence, payload: payload)
     }
 
     static func encodeCapabilities(flags: FeatureFlags) -> Data {

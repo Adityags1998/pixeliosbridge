@@ -151,9 +151,13 @@ object WatchNotifier {
         nm.cancel(CALL_NOTIFICATION_ID)
     }
 
+    fun cancelMessage(context: Context, uid: Long) {
+        context.getSystemService(NotificationManager::class.java)?.cancel("ancs:$uid", 3000)
+    }
+
     fun showMessage(context: Context, message: BridgeMessage) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        val notifId = 3000 + (message.notificationUid and 0x0FFF).toInt()
+        val notifId = message.notificationUid.toInt()
 
         val dismissIntent = PendingIntent.getBroadcast(
             context,
@@ -197,6 +201,6 @@ object WatchNotifier {
             .addAction(0, context.getString(R.string.action_dismiss), dismissIntent)
             .build()
 
-        nm.notify(notifId, notif)
+        nm.notify("ancs:${message.notificationUid}", 3000, notif)
     }
 }

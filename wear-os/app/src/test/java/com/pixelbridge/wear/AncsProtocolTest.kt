@@ -18,6 +18,20 @@ import java.nio.charset.StandardCharsets
 
 class AncsProtocolTest {
 
+    @Test fun companionPreferencesAndTestAlerts() {
+        val flags = BridgeFrameCodec.parseCapabilities(byteArrayOf(1, 18, 0, 0, 0))!!
+        assertTrue(flags.messagesEnabled)
+        assertFalse(flags.callsEnabled)
+        assertTrue(AncsProtocol.acceptsMessage(AncsProtocol.CategoryId.OTHER, "com.pixelbridge.ios", false))
+        assertFalse(AncsProtocol.acceptsMessage(AncsProtocol.CategoryId.OTHER, "com.example", true))
+    }
+
+    @Test fun rejectsTrailingFrameData() {
+        val valid = BridgeFrameCodec.encode(BridgeFrameCodec.Opcode.CONFIG_UPDATE, 0, byteArrayOf(1,3,0,0,0))
+        assertNotNull(BridgeFrameCodec.decode(valid))
+        assertNull(BridgeFrameCodec.decode(valid + byteArrayOf(0)))
+    }
+
     @Test fun outlookCategoryRouting() {
         for (category in listOf(AncsProtocol.CategoryId.EMAIL, AncsProtocol.CategoryId.SCHEDULE,
             AncsProtocol.CategoryId.OTHER, AncsProtocol.CategoryId.BUSINESS_AND_FINANCE, AncsProtocol.CategoryId.SOCIAL)) {

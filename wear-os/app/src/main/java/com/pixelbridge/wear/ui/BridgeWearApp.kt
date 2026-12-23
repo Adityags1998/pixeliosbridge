@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Call
@@ -99,11 +104,12 @@ fun BridgeWearApp(
     val activeCall by BridgeStore.activeCall.collectAsStateWithLifecycle()
 
     BridgeTheme {
-        if (activeCall != null) {
+        val ringing = activeCall
+        if (ringing != null) {
             IncomingCallScreen(
-                call = activeCall!!,
-                onAnswer = { onAnswerCall(activeCall!!.notificationUid) },
-                onDecline = { onDeclineCall(activeCall!!.notificationUid) }
+                call = ringing,
+                onAnswer = { onAnswerCall(ringing.notificationUid) },
+                onDecline = { onDeclineCall(ringing.notificationUid) }
             )
             return@BridgeTheme
         }
@@ -294,6 +300,18 @@ private fun HomeScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     CallAudioStatus()
+                    Text(when {
+                        health.lastHeartbeatMs != null -> "iPhone app linked"
+                        health.controlChannelReady -> "Waiting for iPhone app"
+                        else -> "Watch-only mode"
+                    }, fontSize = 11.sp, color = BridgeColors.TextMuted)
+                    if (!health.phoneCallsAllowed || !health.phoneMessagesAllowed) {
+                        Text(when {
+                            !health.phoneCallsAllowed && !health.phoneMessagesAllowed -> "Phone paused alerts"
+                            !health.phoneCallsAllowed -> "Phone paused calls"
+                            else -> "Phone paused messages"
+                        }, fontSize = 11.sp, color = BridgeColors.Warning)
+                    }
                     val meta = buildList {
                         health.phoneBatteryPercent?.let { add("iPhone $it%") }
                         health.lastRttMs?.let { add("${it}ms") }
@@ -343,6 +361,10 @@ private fun HomeScreen(
                     icon = { Icon(Icons.Rounded.Message, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
+            }
+
+            if (health.mediaCommands.any { it in 2..6 }) {
+                item { MediaControls(health.mediaCommands) }
             }
 
             if (health.pairedDeviceAddress == null) {
@@ -712,6 +734,7 @@ private fun FitnessToggle(prefs: BridgePreferences, paired: Boolean,
     update: ((BridgePreferences) -> BridgePreferences) -> Unit) {
     val context = LocalContext.current
     val status by FitnessMonitor.status.collectAsStateWithLifecycle()
+    val link by BridgeStore.linkHealth.collectAsStateWithLifecycle()
     fun change(enabled: Boolean) {
         update { it.copy(fitnessEnabled = enabled) }
         androidx.core.content.ContextCompat.startForegroundService(context,
@@ -726,8 +749,40 @@ private fun FitnessToggle(prefs: BridgePreferences, paired: Boolean,
         enabled = paired || prefs.fitnessEnabled,
         onCheckedChange = { if (it) permission.launch(android.Manifest.permission.ACTIVITY_RECOGNITION) else change(false) },
         label = { Text("Share fitness") },
-        secondaryLabel = { Text(if (prefs.fitnessEnabled) status else "Steps + km to iPhone", fontSize = 10.sp) },
+        secondaryLabel = { Text(if (prefs.fitnessEnabled) status + if (link.fitnessAck) " · Synced" else "" else "Steps + km to iPhone", fontSize = 10.sp) },
         toggleControl = { Icon(ToggleChipDefaults.switchIcon(prefs.fitnessEnabled), contentDescription = null) },
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+@Composable
+private fun MediaControls(commands: Set<Int>) {
+    val context = LocalContext.current
+    @Composable fun control(id: Int, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+        Button(
+            modifier = Modifier.size(44.dp),
+            enabled = id in commands,
+            onClick = {
+                context.startService(BridgeForegroundService.startIntent(context, BridgeForegroundService.ACTION_MEDIA)
+                    .putExtra("command", id))
+            }
+        ) { Icon(icon, contentDescription = label) }
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("iPhone media", style = MaterialTheme.typography.caption1)
+        if (commands.any { it in 2..4 }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                control(4, "Previous track", Icons.Rounded.SkipPrevious)
+                control(2, "Play or pause", Icons.Rounded.PlayArrow)
+                control(3, "Next track", Icons.Rounded.SkipNext)
+            }
+        }
+        if (5 in commands || 6 in commands) {
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                control(6, "Volume down", Icons.Rounded.VolumeDown)
+                control(5, "Volume up", Icons.Rounded.VolumeUp)
+            }
+        }
+    }
 }
