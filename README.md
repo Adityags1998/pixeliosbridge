@@ -92,3 +92,9 @@ Select your Apple Developer team under **Signing & Capabilities**, connect your 
 - **ANCS `Service Changed` (0x2A05)** subscription automatically re-discovers ANCS whenever iOS republishes it.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [protocol/ble-protocol.md](protocol/ble-protocol.md) for full details.
+
+### Watch 0.3.1 · Hands-free reconnection
+
+On Android API 37 or later, the watch can request reconnection of the paired phone's enabled Bluetooth profiles using the public BluetoothDevice.connect() API. This requires a Companion Device Manager association for the installed app and that phone, separate from Bluetooth pairing. The current watch build requires one-time developer setup on watches without the companion approval UI. Reinstalling or switching package names may require reauthorization.
+
+Under PixelBridge Fast → Settings, Auto call link controls automatic requests and Retry call link requests an immediate connection. The automatic path waits for notification setup, skips an already connected hands-free profile and retries once after 20 seconds when an accepted request has not connected. It also responds to a Classic disconnect while notifications remain active. This does not force a live call's audio route. The iPhone 0.3.0 app remains compatible.

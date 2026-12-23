@@ -67,6 +67,7 @@ class BridgeForegroundService : Service() {
         const val ACTION_FORCE_RECONNECT = "com.pixelbridge.wear.FORCE_RECONNECT"
         const val ACTION_DISCONNECT = "com.pixelbridge.wear.DISCONNECT"
         const val ACTION_SEND_ANCS_ACTION = "com.pixelbridge.wear.SEND_ANCS_ACTION"
+        const val ACTION_CALL_LINK = "com.pixelbridge.wear.CALL_LINK"
         const val ACTION_MEDIA = "com.pixelbridge.wear.MEDIA"
         const val ACTION_PING_NOW = "com.pixelbridge.wear.PING_NOW"
 
@@ -134,6 +135,82 @@ class BridgeForegroundService : Service() {
         }
     }
 
+    private val callLink = CallLink()
+    private inner class CallLink : Runnable {
+        private var attempts = 0
+        private var manual = false
+        private var lastAttempt = -60000L
+        private var result = "Idle"
+
+        fun cancel() { mainHandler.removeCallbacks(this) }
+
+        fun schedule(userAction: Boolean = false) {
+            if (Build.VERSION.SDK_INT < 37) return
+            cancel()
+            attempts = 0
+            manual = userAction
+            mainHandler.postDelayed(this, if (manual) 0L else 3000L)
+        }
+
+        fun authorized(address: String): Boolean = Build.VERSION.SDK_INT >= 37 && runCatching {
+            getSystemService(android.companion.CompanionDeviceManager::class.java).myAssociations.any {
+                it.deviceMacAddress?.toString().equals(address, ignoreCase = true)
+            }
+        }.getOrDefault(false)
+
+        fun report(message: String) {
+            result = message
+            BridgeStore.addLog("Call link: $message")
+            if (manual) android.widget.Toast.makeText(this@BridgeForegroundService, message,
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
+
+        override fun run() {
+            val address = BridgeStore.getPairedDeviceAddress(this@BridgeForegroundService) ?: return
+            val prefs = BridgeStore.preferences.value
+            if (!manual && (!prefs.autoCallLink || !prefs.callsEnabled ||
+                !BridgeStore.linkHealth.value.phoneCallsAllowed)) return
+            val adapter = bluetoothAdapter ?: return
+            if (!adapter.isEnabled) return
+            val device = adapter.getRemoteDevice(address)
+            if (device.bondState != BluetoothDevice.BOND_BONDED) return report("Pair iPhone first")
+            if (!authorized(address)) return report("Companion approval needed")
+            // HFP client status is watch-wide. Never displace another active headset link.
+            when (runCatching { adapter.getProfileConnectionState(16) }.getOrNull()) {
+                BluetoothProfile.STATE_CONNECTED -> return report("Hands-free connected")
+                BluetoothProfile.STATE_CONNECTING -> return report("Hands-free connecting")
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!manual && now - lastAttempt < 15000L) return
+            lastAttempt = now
+            // Public BluetoothDevice.connect() arrived in API 37. Keep the API 35 build compatible.
+            val status = runCatching {
+                BluetoothDevice::class.java.getMethod("connect").invoke(device) as Int
+            }.getOrNull()
+            report(when (status) {
+                0 -> "Call connection requested"
+                null -> "Profile connection unavailable"
+                else -> "Profile request failed ($status)"
+            })
+            attempts++
+            if (!manual && status == 0 && attempts < 2) mainHandler.postDelayed(this, 20000L)
+        }
+
+        fun diagnostic() = result
+    }
+
+    // Android restricts service dumps to DUMP callers. Expose only the selected bonded phone
+    // for an explicit companion setup request on watches without the association UI.
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>?) {
+        val address = BridgeStore.getPairedDeviceAddress(this) ?: return
+        if (args?.contains("call-link-setup") == true &&
+            bluetoothAdapter?.getRemoteDevice(address)?.bondState == BluetoothDevice.BOND_BONDED) {
+            writer.println("BondedPhone=$address")
+        }
+        writer.println("CallLinkAuthorized=" + callLink.authorized(address))
+        writer.println("CallLinkStatus=" + callLink.diagnostic())
+    }
+
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -154,6 +231,14 @@ class BridgeForegroundService : Service() {
                                 updatePhase(LinkPhase.UNPAIRED)
                             }
                         }
+                    }
+                }
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device = getParcelableDevice(intent) ?: return
+                    if (Build.VERSION.SDK_INT >= 37 &&
+                        intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, -1) == BluetoothDevice.TRANSPORT_BREDR &&
+                        device.address == gatt?.device?.address && BridgeStore.linkHealth.value.ancsReady) {
+                        callLink.schedule()
                     }
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
@@ -355,6 +440,7 @@ class BridgeForegroundService : Service() {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     when (charUuid) {
                         BridgeUuids.ANCS_NOTIFICATION_SOURCE -> if (dataSubscribed) {
+                            callLink.schedule()
                             BridgeStore.addLog("ANCS ready — receiving Calls & Messages")
                             BridgeStore.updateLinkHealth {
                                 it.copy(
@@ -466,6 +552,7 @@ class BridgeForegroundService : Service() {
             val filter = IntentFilter().apply {
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }
             registerReceiver(bluetoothReceiver, filter)
             receiversRegistered = true
@@ -533,6 +620,7 @@ class BridgeForegroundService : Service() {
                     BridgeStore.removeByUid(uid)
                 }
             }
+            ACTION_CALL_LINK -> callLink.schedule(userAction = true)
             ACTION_MEDIA -> {
                 val cmd = intent?.getIntExtra("command", -1) ?: -1
                 val link = gatt
@@ -672,6 +760,7 @@ class BridgeForegroundService : Service() {
     }
 
     private fun clearCompanion() {
+        callLink.cancel()
         fitnessCapable = false
         lastFitnessSend = 0L
         BridgeStore.updateLinkHealth { it.copy(mediaCommands = emptySet(), phoneCallsAllowed = true,

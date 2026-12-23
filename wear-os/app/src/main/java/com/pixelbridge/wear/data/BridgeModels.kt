@@ -37,6 +37,7 @@ data class BridgeLogEntry(
 )
 
 data class BridgePreferences(
+    val autoCallLink: Boolean = true,
     val fitnessEnabled: Boolean = false,
     val callsEnabled: Boolean = true,
     val messagesEnabled: Boolean = true,

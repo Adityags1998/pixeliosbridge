@@ -47,6 +47,7 @@ object BridgeStore {
         val address = prefs.getString(KEY_DEVICE_ADDRESS, null)
         val name = prefs.getString(KEY_DEVICE_NAME, null)
         _preferences.value = BridgePreferences(
+            autoCallLink = prefs.getBoolean("autoCallLink", true),
             fitnessEnabled = prefs.getBoolean("fitness", false),
             callsEnabled = prefs.getBoolean(KEY_CALLS_ENABLED, true),
             messagesEnabled = prefs.getBoolean(KEY_MESSAGES_ENABLED, true),
@@ -93,6 +94,7 @@ object BridgeStore {
         val next = transform(_preferences.value)
         _preferences.value = next
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("autoCallLink", next.autoCallLink)
             .putBoolean("fitness", next.fitnessEnabled)
             .putBoolean(KEY_CALLS_ENABLED, next.callsEnabled)
             .putBoolean(KEY_MESSAGES_ENABLED, next.messagesEnabled)

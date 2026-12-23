@@ -597,6 +597,27 @@ private fun SettingsScreen(
                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
                 )
             }
+            if (android.os.Build.VERSION.SDK_INT >= 37 && isPaired) {
+                item {
+                    ToggleChip(
+                        checked = prefs.autoCallLink,
+                        onCheckedChange = { enabled -> onUpdatePrefs { it.copy(autoCallLink = enabled) } },
+                        label = { Text("Auto call link") },
+                        secondaryLabel = { Text("Reconnect hands-free", fontSize = 10.sp) },
+                        toggleControl = { Icon(ToggleChipDefaults.switchIcon(prefs.autoCallLink), null) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    val context = LocalContext.current
+                    Chip(
+                        label = { Text("Retry call link") },
+                        onClick = { context.startService(BridgeForegroundService.startIntent(context,
+                            BridgeForegroundService.ACTION_CALL_LINK)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             item { FitnessToggle(prefs, isPaired, onUpdatePrefs) }
             item {
                 ToggleChip(
